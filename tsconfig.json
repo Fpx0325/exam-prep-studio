@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "@edition": [
+        "./src/editions/opensource.ts"
+      ]
+    },
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": [
+      "node",
+      "vite/client"
+    ],
+    "noEmit": true
+  },
+  "include": [
+    "src"
+  ]
+}

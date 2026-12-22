@@ -1,0 +1,134 @@
+@page {
+  size: A4;
+  margin: 15mm;
+}
+@media print {
+  :root {
+    font-size: 11pt;
+    color: #000;
+  }
+  :root,
+  main,
+  aside {
+    background: white;
+  }
+  audio,
+  fieldset,
+  .folio form,
+  .folio .tools,
+  .folio input,
+  .folio select,
+  nav,
+  aside,
+  button,
+  .controls,
+  .scale,
+  .timer,
+  .external-links,
+  [role='switch'],
+  a[href^='http'] {
+    display: none !important;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    padding: 0 0 12pt;
+  }
+  .spread {
+    display: block;
+    min-height: 0;
+  }
+  main {
+    padding: 16pt 0;
+  }
+  .row,
+  dl > div,
+  section {
+    break-inside: avoid;
+  }
+  .track {
+    print-color-adjust: exact;
+  }
+  h2 {
+    font-size: 24pt;
+  }
+}
+
+@media print {
+  :root[data-theme] {
+    color-scheme: light;
+    --ink: black;
+    --page: white;
+    --margin: white;
+    --muted: #333;
+    --line: #bbb;
+    --politics: #922;
+    --math: #124;
+    --lang: #642;
+    --cs408: #143;
+    --eng1: #241;
+  }
+  footer,
+  .themes,
+  .tools:not(.countdown),
+  .fallback,
+  .mobile,
+  #settings,
+  select,
+  input,
+  textarea {
+    display: none !important;
+  }
+  table {
+    font-size: 8.5pt;
+  }
+  tr {
+    break-inside: avoid;
+  }
+  td,
+  th {
+    padding: 4pt 2pt;
+  }
+  .subject {
+    break-inside: avoid;
+  }
+}
+
+@media print {
+  body:has(.handbook) :is(header, .reader, .warning, .running) {
+    display: none !important;
+  }
+  .handbook {
+    padding: 0;
+  }
+  aside.folio {
+    display: block !important;
+    padding: 0;
+  }
+  .folio section {
+    break-inside: auto;
+  }
+  .paper {
+    display: block;
+  }
+  .paper section {
+    break-inside: auto;
+  }
+  .paper article {
+    break-inside: avoid;
+    border-bottom: 1px solid var(--line);
+    padding: 8pt 0;
+  }
+  .paper h3,
+  .paper h4 {
+    break-after: avoid;
+    margin: 8pt 0;
+  }
+  .paper .red {
+    color: #a52318;
+    print-color-adjust: exact;
+  }
+  .writing-space {
+    height: 32mm;
+  }
+}

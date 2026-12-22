@@ -1,0 +1,34 @@
+{
+  "name": "exam-prep-studio",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build --base=./ && node scripts/precache.mjs",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "check:novpn": "node scripts/check-novpn.mjs",
+    "check:privacy": "node scripts/check-privacy.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "dexie": "^4.2.0",
+    "fflate": "^0.8.2",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "fake-indexeddb": "^6.2.0",
+    "playwright-core": "^1.58.0",
+    "prettier": "^3.7.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "vitest": "^4.0.0"
+  }
+}
