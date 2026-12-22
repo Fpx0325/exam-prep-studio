@@ -40,10 +40,10 @@
 
 ## 本地开发与验收
 
-推荐 Node.js 22.12+。在仓库根目录执行，Windows PowerShell 可将 npm、npx 写成 npm.cmd、npx.cmd。
+推荐 Node.js 24 LTS。在仓库根目录运行 `npm ci`，按 `package-lock.json` 锁定的版本安装依赖。Windows PowerShell 可将 npm、npx 写成 npm.cmd、npx.cmd。
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
@@ -65,8 +65,8 @@ npm run preview
 
 只发布 `dist/` 的内容。可优先使用平台免费额度，区域、域名和配额以平台当前设置为准。
 
-- **GitHub Pages**：仓库 Settings → Pages → Source 选择 GitHub Actions。推送到 main 或在 Actions 中手动运行 Deploy Pages，工作流自动安装依赖、测试、构建、执行两项检查并上传站点。完成后打开部署环境给出的地址。
-- **腾讯云 EdgeOne Pages**：新建项目并导入仓库，项目根目录选仓库根，选择 Node.js 22.12 或以上，安装命令 `npm install`，构建命令 `npm run build`，输出目录 `dist`。也可直接上传已验收的静态产物。参阅[构建指南](https://edgeone.cloud.tencent.com/pages/document/162936788693114880)。
+- **GitHub Pages**：仓库 Settings → Pages → Source 选择 GitHub Actions。推送到 main 或在 Actions 中手动运行 Deploy Pages，工作流使用 Node.js 24 和 `npm ci` 安装依赖，随后测试、构建、执行两项检查并上传站点。完成后打开部署环境给出的地址。
+- **腾讯云 EdgeOne Pages**：新建项目并导入仓库，项目根目录选仓库根，推荐 Node.js 24 LTS，安装命令 `npm ci`，构建命令 `npm run build`，输出目录 `dist`。也可直接上传已验收的静态产物。参阅[构建指南](https://edgeone.cloud.tencent.com/pages/document/162936788693114880)。
 - **阿里云 ESA Pages**：在「函数和 Pages」创建 Pages 项目，选择静态资源部署，把构建产物上传到站点根目录，确保第一层可见 index.html、sw.js 和 assets。使用仓库构建时沿用上面的构建命令与输出目录。
 
 面向中国大陆免 VPN 使用时，请确认所选区域、域名与备案条件，启用 HTTPS。应用不依赖外部资源，首访仍取决于托管地址的可达性。用目标网络打开站点，确认无外站请求，等待缓存就绪后断网刷新。切换域名前先做 ZIP 备份。
