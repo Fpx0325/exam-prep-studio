@@ -1,4 +1,4 @@
-import { schoolHeading } from '@edition'
+import { dbName, defaultSchoolWorkbench, schoolHeading } from '@edition'
 import { useState } from 'react'
 import { usePlan, type Model } from './common'
 import { entitySchemas, type Entities, type ExamConfig } from './types/schema'
@@ -10,6 +10,18 @@ import {
   rawToIeltsBand,
   summarizeRecentMocks,
 } from './domain/mockScores'
+import {
+  ELIGIBILITY_LABELS,
+  TIER_LABELS,
+  evaluateOverseasIeltsFit,
+  evaluateSchoolMatch,
+  loadSchoolWorkbench,
+  saveSchoolWorkbench,
+  type EligibilityStatus,
+  type SchoolTarget,
+  type SchoolTier,
+  type SchoolWorkbenchState,
+} from './domain/schoolWorkbench'
 
 const fields = {
   mockKaoyan: {
@@ -438,8 +450,292 @@ function Decision({ p }: { p: Props }) {
     </>
   )
 }
+const schoolStorageKey = dbName + '.schools.v2'
+
+function SchoolWorkbenchPanel({
+  p,
+  recentAvg,
+}: {
+  p: Props
+  recentAvg: number | null
+}) {
+  const [wb, setWb] = useState<SchoolWorkbenchState>(() =>
+    loadSchoolWorkbench(schoolStorageKey, defaultSchoolWorkbench),
+  )
+  const [compare, setCompare] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [draft, setDraft] = useState({
+    schoolName: '',
+    collegeName: '',
+    majorCode: '',
+    majorName: '',
+    tier: 'match' as SchoolTier,
+    eligibility: 'unverified' as EligibilityStatus,
+    eligibilityNote: '',
+    location: '',
+    cutoff3Yr: '325',
+    median3Yr: '350',
+    retestRatio: '约 1.2:1',
+  })
+
+  function persist(next: SchoolWorkbenchState) {
+    setWb(next)
+    saveSchoolWorkbench(schoolStorageKey, next)
+  }
+
+  function addSchool() {
+    if (!draft.schoolName.trim()) return
+    const item: SchoolTarget = {
+      id: crypto.randomUUID(),
+      schoolName: draft.schoolName.trim(),
+      collegeName: draft.collegeName.trim() || '待核对学院',
+      majorCode: draft.majorCode.trim(),
+      majorName: draft.majorName.trim(),
+      tier: draft.tier,
+      examSubjects: '按目标专业目录核对',
+      eligibility: draft.eligibility,
+      eligibilityNote: draft.eligibilityNote.trim(),
+      location: draft.location.trim() || '待填写',
+      cutoff3Yr: Number(draft.cutoff3Yr) || 320,
+      median3Yr: Number(draft.median3Yr) || 350,
+      unifiedQuota: '待核对扣除推免后名额',
+      retestRatio: draft.retestRatio.trim() || '约 1.2:1',
+      isFirstChoice: false,
+      notes: '',
+    }
+    persist({ ...wb, schools: [...wb.schools, item] })
+    setAdding(false)
+    setDraft({ ...draft, schoolName: '', collegeName: '' })
+  }
+
+  async function lockFirst(target: SchoolTarget) {
+    persist({
+      ...wb,
+      schools: wb.schools.map((s) => ({
+        ...s,
+        isFirstChoice: s.id === target.id,
+      })),
+    })
+    try {
+      await db.records('adminMilestones').put(
+        entitySchemas.adminMilestones.parse({
+          id: 'first-choice-lock',
+          targetMonth: 9,
+          title: `一志愿锁定核查 · ${target.schoolName} ${target.majorCode}`,
+          detail: `已锁定 ${target.schoolName} ${target.collegeName} ${target.majorCode} ${target.majorName}（${TIER_LABELS[target.tier]}），请按 9 月简章最终核实。`,
+          contactOrUrl: target.eligibilityNote,
+          status: target.eligibility === 'verifiedOk' ? 'in_progress' : 'todo',
+          dueDate: `${p.config.reviewEndDate.slice(0, 4)}-09-25`,
+          evidenceMediaIds: [],
+          notes: `锁定日期 ${p.date} · 参考复试线 ${target.cutoff3Yr} / 中位数 ${target.median3Yr}`,
+          updatedAt: new Date().toISOString(),
+        }),
+      )
+    } catch (e) {
+      p.fail(e)
+    }
+  }
+
+  const latestIelts = p.mockIelts
+    .slice()
+    .sort(byDate)
+    .find((x) => x.overallEstimate != null)
+
+  return (
+    <div className="reschedule-card">
+      <div className="tools" style={{ marginTop: 0 }}>
+        <button type="button" onClick={() => setAdding((v) => !v)}>
+          {adding ? '收起表单' : '+ 新增冲/稳/保目标院校'}
+        </button>
+        {wb.schools.length >= 2 && (
+          <button type="button" onClick={() => setCompare((v) => !v)}>
+            {compare ? '收起并排对比' : '展开 2–4 校并排对比'}
+          </button>
+        )}
+      </div>
+      {adding && (
+        <div className="fields" style={{ marginBottom: 12 }}>
+          <label>
+            目标院校
+            <input
+              value={draft.schoolName}
+              onChange={(e) =>
+                setDraft({ ...draft, schoolName: e.target.value })
+              }
+            />
+          </label>
+          <label>
+            专业代码
+            <input
+              value={draft.majorCode}
+              onChange={(e) =>
+                setDraft({ ...draft, majorCode: e.target.value })
+              }
+            />
+          </label>
+          <label>
+            专业名称
+            <input
+              value={draft.majorName}
+              onChange={(e) =>
+                setDraft({ ...draft, majorName: e.target.value })
+              }
+            />
+          </label>
+          <label>
+            梯度
+            <select
+              value={draft.tier}
+              onChange={(e) =>
+                setDraft({ ...draft, tier: e.target.value as SchoolTier })
+              }
+            >
+              <option value="reach">冲刺</option>
+              <option value="match">稳妥</option>
+              <option value="safety">保底</option>
+            </select>
+          </label>
+          <label>
+            近三年复试线
+            <input
+              type="number"
+              value={draft.cutoff3Yr}
+              onChange={(e) =>
+                setDraft({ ...draft, cutoff3Yr: e.target.value })
+              }
+            />
+          </label>
+          <label>
+            近三年中位数
+            <input
+              type="number"
+              value={draft.median3Yr}
+              onChange={(e) =>
+                setDraft({ ...draft, median3Yr: e.target.value })
+              }
+            />
+          </label>
+          <div className="tools">
+            <button type="button" className="primary" onClick={addSchool}>
+              保存目标院校
+            </button>
+          </div>
+        </div>
+      )}
+      {compare && wb.schools.length >= 2 && (
+        <table>
+          <thead>
+            <tr>
+              <th>维度</th>
+              {wb.schools.slice(0, 4).map((s) => (
+                <th key={s.id}>
+                  {s.schoolName} {s.majorCode}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>梯度</th>
+              {wb.schools.slice(0, 4).map((s) => (
+                <td key={s.id}>
+                  {TIER_LABELS[s.tier]}
+                  {s.isFirstChoice ? '（一志愿）' : ''}
+                </td>
+              ))}
+            </tr>
+            <tr>
+              <th>匹配灯</th>
+              {wb.schools.slice(0, 4).map((s) => {
+                const m = evaluateSchoolMatch(s, recentAvg)
+                return (
+                  <td key={s.id}>
+                    {m.badge} {m.label}
+                  </td>
+                )
+              })}
+            </tr>
+            <tr>
+              <th>线 / 中位</th>
+              {wb.schools.slice(0, 4).map((s) => (
+                <td key={s.id}>
+                  {s.cutoff3Yr} / {s.median3Yr}
+                </td>
+              ))}
+            </tr>
+            <tr>
+              <th>资格状态</th>
+              {wb.schools.slice(0, 4).map((s) => (
+                <td key={s.id}>{ELIGIBILITY_LABELS[s.eligibility]}</td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      )}
+      <div className="pairs">
+        {wb.schools.map((s) => {
+          const match = evaluateSchoolMatch(s, recentAvg)
+          return (
+            <article key={s.id}>
+              <div className="overview-badges">
+                <span className="badge-pill">
+                  {TIER_LABELS[s.tier]} · {match.badge} {match.label}
+                </span>
+                {s.isFirstChoice && <span className="badge-pill">已锁一志愿</span>}
+              </div>
+              <strong>
+                {s.schoolName} · {s.majorCode} {s.majorName}
+              </strong>
+              <p>
+                {s.collegeName} · {s.location} · 复试线 {s.cutoff3Yr} / 中位数{' '}
+                {s.median3Yr}
+              </p>
+              <small>
+                {match.message}
+                {s.eligibilityNote ? ' ｜ 核查：' + s.eligibilityNote : ''}
+              </small>
+              <div className="tools">
+                {!s.isFirstChoice && (
+                  <button type="button" onClick={() => void lockFirst(s)}>
+                    锁为一志愿
+                  </button>
+                )}
+                {wb.schools.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      persist({
+                        ...wb,
+                        schools: wb.schools.filter((x) => x.id !== s.id),
+                      })
+                    }
+                  >
+                    移除
+                  </button>
+                )}
+              </div>
+            </article>
+          )
+        })}
+      </div>
+      <div className="calm-note" style={{ marginBottom: 0 }}>
+        <strong>🌏 {wb.overseas.region}</strong>：{wb.overseas.targetSchools}（
+        {wb.overseas.programDirection}）
+        <br />
+        {evaluateOverseasIeltsFit(wb.overseas, latestIelts)}
+      </div>
+    </div>
+  )
+}
+
 export function Scores(p: Props) {
   const { modules, profile, custom } = usePlan()
+  const recentAvg = custom
+    ? null
+    : (summarizeRecentMocks(
+        p.mockKaoyan.filter((x) => !x.subjectScores).sort(byDate),
+        p.config.targets.kaoyan,
+      )?.total ?? null)
   return (
     <>
       <main className="folio">
@@ -459,6 +755,7 @@ export function Scores(p: Props) {
               ))}
             </div>
             <p className="red">{profile.targetAlert}</p>
+            <SchoolWorkbenchPanel p={p} recentAvg={recentAvg} />
           </>
         )}
         <h3>成绩录入与历史</h3>

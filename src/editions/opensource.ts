@@ -1,9 +1,43 @@
 import type { Entities, StudyPack, StudyQuestion } from '../types/schema'
 import { makeSubjects, commonTargets, type Preset } from './types'
+import type { SchoolWorkbenchState } from '../domain/schoolWorkbench'
 export const dbName = 'exam-prep-studio',
   appId = dbName,
   title = '备考专著工作台',
   isOpen = true
+export const defaultSchoolWorkbench: SchoolWorkbenchState = {
+  schools: [
+    {
+      id: 'target-a',
+      schoolName: '目标院校 A',
+      collegeName: '相关学院（按当年简章核对）',
+      majorCode: '085400',
+      majorName: '电子信息 / 方向一',
+      tier: 'match',
+      examSubjects: '按目标专业初试目录填写',
+      eligibility: 'unverified',
+      eligibilityNote: '核对专业限制、培养地点与统考名额',
+      location: '目标城市',
+      cutoff3Yr: 320,
+      median3Yr: 345,
+      unifiedQuota: '扣除推免后统考名额待查',
+      retestRatio: '约 1.2:1',
+      isFirstChoice: true,
+      notes: '可自由编辑或新增冲/稳/保多所院校进行并排对比。',
+    },
+  ],
+  overseas: {
+    region: '境外 / 双轨留底方案（选填）',
+    targetSchools: '按语言成绩与均分自由填写梯度学校',
+    programDirection: '相关硕士项目',
+    ieltsOverallReq: 6.5,
+    ieltsSubMin: 6.0,
+    gpaNote: '提前整理成绩单与推荐信',
+    deadlineBatch: '秋季首轮开放',
+    checklist: ['语言成绩达标', '官方成绩单', '推荐信与文书'],
+    notes: '',
+  },
+}
 import type {
   DayPlan,
   ExamScheduleConfig,
