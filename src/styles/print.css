@@ -74,6 +74,11 @@
   .fallback,
   .mobile,
   #settings,
+  .companion-card,
+  .seal-banner,
+  .toast-pill,
+  .modal-backdrop,
+  .reschedule-card,
   select,
   input,
   textarea {

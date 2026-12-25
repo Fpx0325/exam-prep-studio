@@ -1,12 +1,33 @@
 import { isOpen, dbName } from '@edition'
-import { PlanContext, viewPlan } from './common'
-import { profileFor } from './domain/scheduleEngine'
+import { PlanContext, viewPlan, localDay, quota } from './common'
+import { profileFor, buildSchedule, summarize } from './domain/scheduleEngine'
+import {
+  actualMinutesTotal,
+  applyAdaptiveReschedule,
+  evaluateScheduleEvent,
+  loadAnchor,
+  saveAnchor,
+  type RescheduleAnchor,
+  type ScheduleEventKind,
+} from './domain/rescheduleEngine'
+import {
+  drawFromShuffleBag,
+  evaluateMilestones,
+  loadCompanionState,
+  saveCompanionState,
+  type CompanionMode,
+  type CompanionScene,
+  type CompanionState,
+  type EarnedMilestone,
+  type MilestoneDef,
+} from './domain/companionEngine'
+import { ExLibrisModal, SealsDrawer } from './Companion'
 import { Studio } from './Studio'
 import { Scores } from './Scores'
 import { Admin } from './Admin'
 import { StudyHub } from './StudyHub'
 import { WrongPool } from './WrongPool'
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { liveQuery } from 'dexie'
 import {
@@ -21,7 +42,6 @@ import {
   Printer,
 } from 'lucide-react'
 import { db } from './storage/db'
-import { buildSchedule } from './domain/scheduleEngine'
 import type { Subject } from './domain/timerEngine'
 import { Clock } from './Clock'
 import { Today } from './Today'
@@ -29,6 +49,7 @@ import { Planner } from './Planner'
 import { home, pad, fmt, type Model } from './common'
 import './styles/tokens.css'
 import './styles/print.css'
+
 const titles = [
   '今日作战台',
   '全景排程',
@@ -49,6 +70,9 @@ const icons = [
   GraduationCap,
   Database,
 ]
+const anchorStorageKey = dbName + '.reschedule.v2'
+const companionStorageKey = dbName + '.companion.v2'
+
 async function read() {
   const config = await db.settings()
   const logs = Object.fromEntries(
@@ -60,6 +84,7 @@ async function read() {
   const wrong = await db.records('wrongItems').toArray()
   const packs = await db.records('studyPacks').toArray()
   const attempts = await db.records('studyAttempts').toArray()
+  const timerSessions = await db.records('timerSessions').toArray()
   const extra = {
     speakingRecordings: await db.records('speakingRecordings').toArray(),
     writingDrafts: await db.records('writingDrafts').toArray(),
@@ -69,8 +94,18 @@ async function read() {
     adminMilestones: await db.records('adminMilestones').toArray(),
     quickLinks: await db.records('quickLinks').toArray(),
   }
-  return { config, logs, reviews, wrong, packs, attempts, ...extra }
+  return {
+    config,
+    logs,
+    reviews,
+    wrong,
+    packs,
+    attempts,
+    timerSessions,
+    ...extra,
+  }
 }
+
 function App() {
   const [data, set] = useState<Awaited<ReturnType<typeof read>>>()
   const [error, warn] = useState(''),
@@ -83,10 +118,43 @@ function App() {
     isOpen && !localStorage.getItem(dbName + '.guide'),
   )
   const [queue, setQueue] = useState({ initial: 3, target: '' })
+  const [anchor, setAnchor] = useState<RescheduleAnchor>(() =>
+    loadAnchor(anchorStorageKey),
+  )
+  const [companion, setCompanion] = useState<CompanionState>(() =>
+    loadCompanionState(companionStorageKey),
+  )
+  const [toast, setToast] = useState<string | null>(null)
+  const toastTimer = useRef<number | undefined>(undefined)
+  const [pendingSeal, setPendingSeal] = useState<{
+    milestone: MilestoneDef
+    earned: EarnedMilestone
+  } | null>(null)
+  const [openSealModal, setOpenSealModal] = useState(false)
+  const [openSealsDrawer, setOpenSealsDrawer] = useState(false)
+
+  function showToast(msg: string | null) {
+    if (!msg) return
+    setToast(msg)
+    if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(null), 2400)
+  }
+
+  function updateAnchor(next: RescheduleAnchor) {
+    setAnchor(next)
+    saveAnchor(anchorStorageKey, next)
+  }
+
+  function updateCompanion(next: CompanionState) {
+    setCompanion(next)
+    saveCompanionState(companionStorageKey, next)
+  }
+
   function pool(initial: number, target = '') {
     setQueue({ initial, target })
     navigate(4)
   }
+
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -100,10 +168,12 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
+
   const [subject, bind] = useState<Subject>('math')
   const [hour, time] = useState(new Date().getHours())
   const fail = (e: unknown) =>
     warn('本地读写失败，请检查存储空间并刷新。' + String(e))
+
   useEffect(() => {
     const sub = liveQuery(read).subscribe({ next: set, error: fail })
     const interval = setInterval(() => time(new Date().getHours()), 15000)
@@ -117,16 +187,36 @@ function App() {
     return () => {
       sub.unsubscribe()
       clearInterval(interval)
+      if (toastTimer.current) window.clearTimeout(toastTimer.current)
     }
   }, [])
+
   const config = data?.config
   const theme = config?.preferences.themeMode
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
-  const schedule = useMemo(() => buildSchedule(config), [config])
-  if (!data || !config)
+
+  const baseSchedule = useMemo(() => buildSchedule(config), [config])
+  const todayIso = localDay()
+  const adaptive = useMemo(
+    () =>
+      config
+        ? applyAdaptiveReschedule(
+            baseSchedule,
+            config,
+            anchor,
+            data?.logs ?? {},
+            todayIso,
+          )
+        : undefined,
+    [baseSchedule, config, anchor, data?.logs, todayIso],
+  )
+  const schedule = adaptive?.schedule ?? baseSchedule
+
+  if (!data || !config || !adaptive)
     return <p role="status">{error || '正在读取本地计划…'}</p>
+
   const profile = profileFor(config)
   const d =
     schedule.days.find((day) => day.date === date) ??
@@ -135,18 +225,116 @@ function App() {
   const plan = viewPlan(profile, d.weekNumber, schedule.weeks.length)
   const page = selected === 5 && !plan.modules.studio ? 0 : selected
   const peak = Math.max(1, ...schedule.monthly.map((m) => m.total))
+
   function navigate(i: number) {
     sessionStorage.setItem('page', String(i))
     select(i)
     window.scrollTo(0, 0)
   }
-  function go(value: string) {
-    if (schedule.days.some((day) => day.date === value)) {
-      sessionStorage.setItem('date', value)
-      change(value)
-      navigate(0)
+
+  function emitCompanion(
+    scene: CompanionScene,
+    slots: Record<string, string> = {},
+  ) {
+    const drawn = drawFromShuffleBag(companion, scene, { slots })
+    if (drawn.nextState !== companion) updateCompanion(drawn.nextState)
+    showToast(drawn.message)
+  }
+
+  function checkMilestones(rescheduledNow = false) {
+    const activeDay =
+      schedule.days.find((x) => x.date === d.date) ?? schedule.days[0]
+    const activeLog = data!.logs[d.date]
+    const planned = summarize([quota(activeDay, activeLog)]).total
+    const actual = actualMinutesTotal(activeLog)
+    const res = evaluateMilestones(companion, {
+      logs: data!.logs,
+      timerSessions: data!.timerSessions,
+      todayDate: d.date,
+      todayPlannedMinutes: planned,
+      todayActualMinutes: actual,
+      rescheduledNow,
+    })
+    if (res.newlyUnlocked.length) {
+      updateCompanion(res.nextState)
+      if (res.highlight && res.highlightEarned) {
+        setPendingSeal({
+          milestone: res.highlight,
+          earned: res.highlightEarned,
+        })
+      }
     }
   }
+
+  function dispatchSchedule(
+    kind: ScheduleEventKind,
+    targetDate = d.date,
+    switchToToday = false,
+  ) {
+    const decision = evaluateScheduleEvent({
+      kind,
+      currentViewDate: d.date,
+      targetDate,
+      anchor,
+      config: config!,
+      logs: data!.logs,
+      todayDate: todayIso,
+      currentSchedule: schedule,
+    })
+    if (decision.nextAnchor !== anchor) updateAnchor(decision.nextAnchor)
+    if (decision.nextViewDate && decision.nextViewDate !== d.date) {
+      sessionStorage.setItem('date', decision.nextViewDate)
+      change(decision.nextViewDate)
+    }
+    if (switchToToday) navigate(0)
+    if (decision.rejected) {
+      showToast(decision.reason)
+    } else if (decision.shouldReschedule && kind === 'setPlanStartDate') {
+      checkMilestones(true)
+      emitCompanion('reschedule', {
+        startDate: decision.nextAnchor.planStartDate,
+      })
+    } else if (decision.shouldReschedule && kind === 'toggleAutoSync') {
+      showToast(decision.reason)
+    }
+    return decision
+  }
+
+  function go(value: string) {
+    if (schedule.days.some((day) => day.date === value)) {
+      dispatchSchedule('browseDate', value, true)
+    }
+  }
+
+  function handleProgressAction(info: {
+    actionType: 'check_in' | 'fallback_on'
+    subjectLabel?: string
+    deltaMinutes?: number
+    todayPct?: number
+  }) {
+    if (info.actionType === 'fallback_on') {
+      emitCompanion('fallback')
+    } else {
+      emitCompanion('checkIn', {
+        subject: info.subjectLabel ?? '当前科目',
+        minutes:
+          info.deltaMinutes && info.deltaMinutes > 0
+            ? String(info.deltaMinutes)
+            : '新',
+        todayPct: String(info.todayPct ?? 0),
+      })
+    }
+    checkMilestones(false)
+  }
+
+  function handleCompanionMode(mode: CompanionMode) {
+    updateCompanion({ ...companion, mode })
+    if (mode === 'muted') {
+      setPendingSeal(null)
+      setOpenSealModal(false)
+    }
+  }
+
   const model: Model = {
     config,
     logs: data.logs,
@@ -154,7 +342,21 @@ function App() {
     schedule,
     go,
     fail,
+    anchor,
+    adaptive,
+    dispatchSchedule,
+    companion,
+    pendingSeal,
+    onDismissSeal: () => {
+      setPendingSeal(null)
+      setOpenSealModal(false)
+    },
+    onOpenSeals: () => setOpenSealsDrawer(true),
+    onCompanionChange: updateCompanion,
+    onCompanionModeChange: handleCompanionMode,
+    onProgressAction: handleProgressAction,
   }
+
   return (
     <PlanContext.Provider value={plan}>
       <header>
@@ -290,6 +492,7 @@ function App() {
             {...model}
             d={d}
             hour={hour}
+            onOpenSealModal={() => setOpenSealModal(true)}
             start={(s) => {
               bind(s)
               navigate(2)
@@ -303,6 +506,13 @@ function App() {
           d={d}
           hour={hour}
           subject={plan.enabled.includes(subject) ? subject : plan.enabled[0]}
+          onSettled={(subjectName, minutes) => {
+            emitCompanion('timerDone', {
+              subject: subjectName,
+              minutes: String(Math.round(minutes)),
+            })
+            checkMilestones(false)
+          }}
         />
         {page === 3 && (
           <StudyHub
@@ -322,6 +532,28 @@ function App() {
         )}
       </div>
       <footer>本地存储正常　/　{cached}</footer>
+      {toast && (
+        <div className="toast-pill" role="status">
+          {toast}
+        </div>
+      )}
+      {openSealModal && pendingSeal && (
+        <ExLibrisModal
+          milestone={pendingSeal.milestone}
+          earned={pendingSeal.earned}
+          onClose={() => {
+            setOpenSealModal(false)
+            setPendingSeal(null)
+          }}
+        />
+      )}
+      {openSealsDrawer && (
+        <SealsDrawer
+          state={companion}
+          onChangeMode={handleCompanionMode}
+          onClose={() => setOpenSealsDrawer(false)}
+        />
+      )}
     </PlanContext.Provider>
   )
 }

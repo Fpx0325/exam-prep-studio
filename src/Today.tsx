@@ -13,6 +13,11 @@ import {
 import { legacy, routines, rules as personalRules } from '@edition'
 import { summarize, diffDays, type DayPlan } from './domain/scheduleEngine'
 import { detectStall, type Log } from './domain/stallDetector'
+import type { AdaptiveDayPlan } from './domain/rescheduleEngine'
+import {
+  dailyGreetingMessage,
+  initialCompanionState,
+} from './domain/companionEngine'
 import type { Subject } from './domain/timerEngine'
 import { blank, editLog } from './storage/ledger'
 import { db } from './storage/db'
@@ -103,9 +108,10 @@ type Props = Model & {
   adminMilestones: Entities['adminMilestones'][]
   wrong: Wrong[]
   pool: (n: number) => void
-  d: DayPlan
+  d: AdaptiveDayPlan
   start: (s: Subject) => void
   hour: number
+  onOpenSealModal?: () => void
 }
 export function Today({
   wrong,
@@ -120,6 +126,15 @@ export function Today({
   start,
   fail,
   hour,
+  adaptive,
+  dispatchSchedule,
+  companion,
+  pendingSeal,
+  onDismissSeal,
+  onOpenSeals,
+  onOpenSealModal,
+  onCompanionChange,
+  onProgressAction,
 }: Props) {
   const { names, enabled: subjects, profile, custom } = usePlan()
   const activeRoutines = custom
@@ -140,7 +155,28 @@ export function Today({
     q = quota(d, log),
     total = summarize([q]).total,
     actual = subjects.reduce((sum, k) => sum + log.actualMinutes[k], 0)
-  const save = (edit: (l: Log) => void) => editLog(db, date, edit).catch(fail)
+  const pct = total <= 0 ? (actual > 0 ? 100 : 0) : Math.round((actual / total) * 100)
+  const save = (
+    edit: (l: Log) => void,
+    action?: {
+      type: 'check_in' | 'fallback_on'
+      subjectLabel?: string
+      deltaMinutes?: number
+    },
+  ) =>
+    editLog(db, date, edit)
+      .then(() => {
+        if (action && onProgressAction) {
+          onProgressAction({
+            actionType: action.type,
+            subjectLabel: action.subjectLabel,
+            deltaMinutes: action.deltaMinutes,
+            todayPct: pct,
+          })
+        }
+      })
+      .catch(fail)
+
   const skip = config.cet6Mode === 'skip'
   const events = custom
     ? [
@@ -164,9 +200,44 @@ export function Today({
   const [hidden, hide] = useState(() => sessionStorage.getItem(hideKey))
   const previous =
     n === 1 ? reviews[1]?.notes : reviews[n - 1]?.oneChangeForNextWeek
+
+  const comp = companion ?? initialCompanionState()
+  const daysToReview = Math.max(0, diffDays(config.reviewEndDate, date))
+  const [tipText, setTipText] = useState<string | null>(() =>
+    dailyGreetingMessage(comp, {
+      date,
+      hour,
+      phase: d.phase,
+      daysToReview,
+    }).message,
+  )
+  const activeTip = comp.mode === 'muted' ? null : tipText
+  const nextSubject =
+    subjects.find((k) => q[k] > 0 && !log.completedSubjects[k]) ??
+    subjects.find((k) => q[k] > 0) ??
+    subjects[0]
+  const canSetStart = date <= config.reviewEndDate
+  const earnedCount = Object.keys(comp.earned).length
+
   return (
     <>
       <main>
+        {pendingSeal && comp.mode !== 'muted' && (
+          <div className="seal-banner" role="status">
+            <div>
+              <strong>
+                {pendingSeal.milestone.emoji} 解锁新印记「
+                {pendingSeal.milestone.sealTitle}」
+              </strong>{' '}
+              — {pendingSeal.milestone.subtitle}
+            </div>
+            <div className="tools">
+              <button onClick={onOpenSealModal}>展阅藏书票</button>
+              <button onClick={onDismissSeal}>收起</button>
+            </div>
+          </div>
+        )}
+
         <div className="tools">
           <button onClick={() => pool(0)}>
             今日 D+2 待复测 {dueReviewQueue(wrong, date).length} 题
@@ -184,7 +255,15 @@ export function Today({
             <button
               aria-label="前一天"
               disabled={!index}
-              onClick={() => go(schedule.days[index - 1].date)}
+              onClick={() =>
+                dispatchSchedule
+                  ? dispatchSchedule(
+                      'stepDay',
+                      schedule.days[index - 1].date,
+                      false,
+                    )
+                  : go(schedule.days[index - 1].date)
+              }
             >
               <ChevronLeft />
             </button>
@@ -199,18 +278,104 @@ export function Today({
             <button
               aria-label="后一天"
               disabled={index === schedule.days.length - 1}
-              onClick={() => go(schedule.days[index + 1].date)}
+              onClick={() =>
+                dispatchSchedule
+                  ? dispatchSchedule(
+                      'stepDay',
+                      schedule.days[index + 1].date,
+                      false,
+                    )
+                  : go(schedule.days[index + 1].date)
+              }
             >
               <ChevronRight />
             </button>
           </div>
-          <button onClick={() => go(home(profile))}>
+          <button
+            onClick={() =>
+              dispatchSchedule
+                ? dispatchSchedule('returnToday', home(profile), false)
+                : go(home(profile))
+            }
+          >
             {home(profile) === localDay() ? '今天' : '示范备考日'}
           </button>
+          {dispatchSchedule && canSetStart && (
+            <button
+              onClick={() =>
+                dispatchSchedule('setPlanStartDate', date, false)
+              }
+            >
+              设为新起点并重排
+            </button>
+          )}
         </div>
+
         <h2>
           {d.month} 月 {Number(date.slice(-2))} 日作战单
         </h2>
+
+        <div className="overview-card">
+          <div className="overview-badges">
+            <span className="badge-pill">{label(d, config)}</span>
+            <span className="badge-pill">
+              {total === 0
+                ? '自由调整'
+                : pct >= 100
+                  ? '今日已达标'
+                  : actual > 0
+                    ? `进行中 ${pct}%`
+                    : '待开始'}
+            </span>
+            {adaptive?.effectiveStartDate && (
+              <span className="badge-pill">
+                起点 {adaptive.effectiveStartDate}
+              </span>
+            )}
+          </div>
+          <div className="overview-hero">
+            <strong>
+              {amount(actual)} / {total} 分钟
+            </strong>
+            <span>{pct}%</span>
+          </div>
+          <div className="overview-bar">
+            <i style={{ width: Math.min(100, pct) + '%' }} />
+          </div>
+          <p className="lead" style={{ margin: '0 0 10px' }}>
+            {d.rebalanceNote ?? d.actionGuide}
+          </p>
+          <div className="tools" style={{ margin: 0 }}>
+            <button className="primary" onClick={() => start(nextSubject)}>
+              <Timer /> 开始「{names[nextSubject]}」专注
+            </button>
+            {onOpenSeals && (
+              <button onClick={onOpenSeals}>🏅 {earnedCount} 印 · 陪伴</button>
+            )}
+          </div>
+        </div>
+
+        {activeTip && (
+          <div className="companion-card">
+            <p>{activeTip}</p>
+            <button
+              onClick={() => {
+                const next = dailyGreetingMessage(comp, {
+                  date,
+                  hour,
+                  phase: d.phase,
+                  daysToReview,
+                  refresh: true,
+                })
+                setTipText(next.message)
+                onCompanionChange?.(next.nextState)
+              }}
+            >
+              换一条贴士
+            </button>
+          </div>
+        )}
+
         <div className="tools countdown">
           {events.map(([name, day], i) => {
             const diff = diffDays(day, date)
@@ -233,13 +398,11 @@ export function Today({
             }
           />
         </label>
-        <p className="lead">
-          <strong>{label(d, config)}</strong>　{d.actionGuide}
-        </p>
         {stall.warn && !hidden && (
-          <p className="warning">
-            近两周完成 {Math.floor((stall.actual / stall.planned) * 100)}
-            %。暂停加新题，各选 5 道典型错题闭卷重做。{' '}
+          <p className="calm-note">
+            🌿 节奏校准建议：近两周完成{' '}
+            {Math.floor((stall.actual / stall.planned) * 100)}
+            %，先暂停加新题，各选 5 道典型错题闭卷稳住手感，把节奏拉回来就赢一半。
             <button
               onClick={() => {
                 sessionStorage.setItem(hideKey, '1')
@@ -251,7 +414,9 @@ export function Today({
           </p>
         )}
         {(hour >= config.preferences.bedtimeHour || actual > total) && (
-          <p className="warning">留出晚间休息，睡前不补时长。</p>
+          <p className="calm-note">
+            🌙 夜色已深或今日份量已够，留出晚间休息让记忆沉淀，睡前不补时长。
+          </p>
         )}
         <div className="line rule">
           <strong>分科配额</strong>
@@ -266,7 +431,10 @@ export function Today({
             type="checkbox"
             onChange={(e) => {
               const value = e.target.checked
-              save((l) => (l.isFallbackMode = value))
+              save(
+                (l) => (l.isFallbackMode = value),
+                value ? { type: 'fallback_on' } : undefined,
+              )
             }}
           />
           期末 / 忙日保底模式（60m）
@@ -287,12 +455,15 @@ export function Today({
                     <input
                       type="checkbox"
                       checked={log.completedSubjects[s]}
-                      onChange={() =>
+                      onChange={() => {
+                        const nextDone = !log.completedSubjects[s]
                         save(
-                          (l) =>
-                            (l.completedSubjects[s] = !l.completedSubjects[s]),
+                          (l) => (l.completedSubjects[s] = nextDone),
+                          nextDone
+                            ? { type: 'check_in', subjectLabel: names[s] }
+                            : undefined,
                         )
-                      }
+                      }}
                     />
                     <strong>{names[s]}</strong>
                   </label>
@@ -321,7 +492,13 @@ export function Today({
                   {[15, 30].map((v) => (
                     <button
                       key={v}
-                      onClick={() => save((l) => (l.actualMinutes[s] += v))}
+                      onClick={() =>
+                        save((l) => (l.actualMinutes[s] += v), {
+                          type: 'check_in',
+                          subjectLabel: names[s],
+                          deltaMinutes: v,
+                        })
+                      }
                     >
                       +{v}m
                     </button>

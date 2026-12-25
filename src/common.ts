@@ -32,13 +32,47 @@ export const pad = (n: number) => String(n).padStart(2, '0')
 export function quota(d: DayPlan, l?: Log) {
   return l?.isFallbackMode ? fallbackMinutes(d) : d
 }
+import type {
+  AdaptiveDayPlan,
+  AdaptiveScheduleResult,
+  RescheduleAnchor,
+  ScheduleDecision,
+  ScheduleEventKind,
+} from './domain/rescheduleEngine'
+import type {
+  CompanionMode,
+  CompanionState,
+  EarnedMilestone,
+  MilestoneDef,
+} from './domain/companionEngine'
 export type Model = {
   config: ExamConfig
-  schedule: ReturnType<typeof buildSchedule>
+  schedule: Omit<ReturnType<typeof buildSchedule>, 'days'> & {
+    days: AdaptiveDayPlan[]
+  }
   logs: Record<string, Log>
   reviews: Record<number, Entities['weeklyReviews']>
   go: (date: string) => void
   fail: (err: unknown) => void
+  anchor?: RescheduleAnchor
+  adaptive?: AdaptiveScheduleResult
+  dispatchSchedule?: (
+    kind: ScheduleEventKind,
+    targetDate?: string,
+    switchToToday?: boolean,
+  ) => ScheduleDecision
+  companion?: CompanionState
+  pendingSeal?: { milestone: MilestoneDef; earned: EarnedMilestone } | null
+  onDismissSeal?: () => void
+  onOpenSeals?: () => void
+  onCompanionChange?: (next: CompanionState) => void
+  onCompanionModeChange?: (mode: CompanionMode) => void
+  onProgressAction?: (info: {
+    actionType: 'check_in' | 'fallback_on'
+    subjectLabel?: string
+    deltaMinutes?: number
+    todayPct?: number
+  }) => void
 }
 export function localDay() {
   const d = new Date()

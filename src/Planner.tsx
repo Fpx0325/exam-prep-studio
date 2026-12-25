@@ -302,6 +302,48 @@ export function Planner(model: Model) {
         )}
       </main>
       <div id="settings">
+        {model.dispatchSchedule && model.anchor && (
+          <div className="reschedule-card">
+            <div className="rule line">
+              <strong>动态排程与计划起点</strong>
+              <small>双游标防误触</small>
+            </div>
+            <p className="muted-note">
+              {model.adaptive?.summary ?? '按既定计划推进'}（点击「回今日」绝不触发重排）
+            </p>
+            <label className="line exam">
+              计划起点日期
+              <input
+                type="date"
+                aria-label="动态起点日期"
+                min={schedule.days[0]?.date}
+                max={config.reviewEndDate}
+                value={
+                  model.adaptive?.effectiveStartDate || schedule.days[0]?.date
+                }
+                onChange={(e) => {
+                  if (e.target.value) {
+                    model.dispatchSchedule!(
+                      'setPlanStartDate',
+                      e.target.value,
+                      false,
+                    )
+                  }
+                }}
+              />
+            </label>
+            <p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={model.anchor.autoSyncProgress}
+                  onChange={() => model.dispatchSchedule!('toggleAutoSync')}
+                />
+                按实学进度自动微调未来 7–14 日（冻结历史）
+              </label>
+            </p>
+          </div>
+        )}
         {!custom && <Settings {...model} />}
         <PlanStudio config={config} />
       </div>

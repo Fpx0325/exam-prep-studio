@@ -48,6 +48,7 @@ type Props = Pick<Model, 'config' | 'logs' | 'schedule' | 'fail' | 'go'> & {
   subject: Subject
   visible: boolean
   hour: number
+  onSettled?: (subjectName: string, minutes: number) => void
 }
 export function Clock({
   d,
@@ -59,6 +60,7 @@ export function Clock({
   hour,
   fail,
   go,
+  onSettled,
 }: Props) {
   const {
     names,
@@ -119,14 +121,19 @@ export function Clock({
     try {
       await settle(db, t, time, abort)
       persist(null)
+      const mins = amount(readTimer(t, time).elapsed / 60000)
       say(
         abort
           ? '已放弃，未计入实学。'
-          : t.date +
-              ' 已入账 ' +
-              amount(readTimer(t, time).elapsed / 60000) +
-              ' 分钟',
+          : t.date + ' 已入账 ' + mins + ' 分钟',
       )
+      if (!abort && onSettled) {
+        const subjName =
+          t.segments.length > 1
+            ? modes[t.mode]
+            : names[t.segments[0]?.subject ?? 'math']
+        onSettled(subjName, mins)
+      }
     } catch (e) {
       persist(pause(t, time))
       fail(e)
