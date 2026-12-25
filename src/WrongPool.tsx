@@ -3,7 +3,9 @@ import { db } from './storage/db'
 import { saveWrong, deleteWrong } from './storage/pictures'
 import { usePlan } from './common'
 import { Ink, Options, matchWrong, ratings, type StudyProps } from './StudyText'
+import { splitInteractiveChoices } from './domain/paperWorkflow'
 import { points } from './domain/packParser'
+import { PaperToolsSection } from './PaperWorkflow'
 import {
   blankWrong,
   changeWrong,
@@ -186,7 +188,9 @@ function Card({
   edit,
 }: Pick<StudyProps, 'date' | 'fail'> & { row: Wrong; edit: () => void }) {
   const [open, toggle] = useState(false)
+  const [picked, setPicked] = useState('')
   const { names } = usePlan()
+  const split = splitInteractiveChoices(r.promptText)
   return (
     <article className="exercise" id={'wrong-' + r.id} tabIndex={-1}>
       <strong style={{ color: 'var(--' + r.subject + ')' }}>
@@ -199,7 +203,24 @@ function Card({
           {r.mastery !== 'mastered' && ' · 下次 ' + r.nextReviewDate}
         </small>
       </div>
-      <h4>{r.promptText}</h4>
+      <h4>{split.stem}</h4>
+      {split.options.length > 0 && (
+        <div className="tools">
+          {split.options.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              aria-pressed={picked === opt}
+              onClick={() => {
+                setPicked(opt)
+                toggle(true)
+              }}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      )}
       {r.mediaIds.map((id) => (
         <Picture key={id} id={id} />
       ))}
@@ -394,6 +415,7 @@ export function WrongPool({
         {pinned.map((r) => (
           <p key={r.id}>{r.promptText}</p>
         ))}
+        <PaperToolsSection date={date} fail={fail} />
       </aside>
     </>
   )

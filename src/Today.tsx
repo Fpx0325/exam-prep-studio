@@ -21,6 +21,7 @@ import {
 import type { Subject } from './domain/timerEngine'
 import { blank, editLog } from './storage/ledger'
 import { db } from './storage/db'
+import { HeatmapCard } from './PaperWorkflow'
 import {
   amount,
   home,
@@ -638,6 +639,7 @@ export function Today({
             </div>
           ))}
         </section>
+        <HeatmapCard logs={logs} date={date} />
       </aside>
     </>
   )
